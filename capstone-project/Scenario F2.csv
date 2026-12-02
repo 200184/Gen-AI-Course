@@ -1,0 +1,5 @@
+transaction_id,customer_id,amount,merchant_id,merchant_category,merchant_chargeback_rate,device_id,device_trust_score,location,last_location,minutes_since_last_txn,txn_count_1h,historical_avg_amount,expected_action
+TXN-F2-001,CUST-101,1250.0,MRC-PRIME-01,Grocery,0.2,DEV-TRUSTED-01,0.95,"Mumbai, IN","Mumbai, IN",180,1,1400.0,ALLOW
+TXN-F2-002,CUST-102,18500.0,MRC-ELEC-09,Electronics,1.8,DEV-NEW-77,0.48,"Bengaluru, IN","Mumbai, IN",25,3,4500.0,CHALLENGE
+TXN-F2-003,CUST-103,95000.0,MRC-CRYPTO-04,Digital Assets,6.5,DEV-PROXY-99,0.15,"London, UK","Delhi, IN",8,9,6000.0,HOLD_FOR_REVIEW
+TXN-F2-004,CUST-104,250000.0,MRC-HIGHRISK-88,Wire/HighRisk,12.0,DEV-EMULATOR-66,0.05,"Moscow, RU","Chennai, IN",3,15,3000.0,DECLINE

@@ -1,0 +1,5 @@
+request_id,analyst_name,raw_query,ticker_or_topic,expected_route
+REQ-F3-001,Riya Sen,Analyze HDFC Bank Q3 financial statements, asset quality, and recent RBI/news developments.,HDFCBANK,COMPANY_ANALYSIS
+REQ-F3-002,Arjun Malhotra,Evaluate how current inflation, central bank rate trajectory, and fiscal policy impact Indian bond yields and macro outlook.,INDIA_MACRO_RATES,MACRO_RESEARCH
+REQ-F3-003,Neha Kulkarni,Check sector exposure and top-5 equity risk concentration in the Alpha Growth Fund portfolio.,ALPHA_GROWTH_PORTFOLIO,PORTFOLIO_ANALYSIS
+REQ-F3-004,Devansh Rao,Can we look into that thing we discussed earlier and see if anything shifted?,AMBIGUOUS,AMBIGUOUS_FALLBACK
