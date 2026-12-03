@@ -4,7 +4,7 @@ Usage:
     python build_ust_deck.py base_clean.pptx ../Smart_Financial_Assistant_Capstone.pptx
 
 base_clean.pptx is the UST template with its sample slides removed (see strip_template.py).
-Slide content and speaker notes are based on ../finance-capstone-project.py and the Scenario CSVs.
+Slide content and speaker notes are based on ../smart_financial_assistant.py and the Scenario CSVs.
 Requires python-pptx.
 """
 import os

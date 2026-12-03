@@ -51,7 +51,7 @@ def safe_float(val: Any, default: Optional[float] = 0.0) -> Optional[float]:
 # 1. STREAMLIT CONFIG & GEMINI SETUP
 # ==========================================
 st.set_page_config(
-    page_title="Finance Multi-Workflow Lab (F1, F2, F3)",
+    page_title="Smart Financial Assistant",
     page_icon="🏦",
     layout="wide",
 )
@@ -71,8 +71,11 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-st.title("🏦 Finance Multi-Workflow Lab — Scenarios F1, F2 & F3")
-st.caption("LangGraph + CrewAI + LangChain powered by **gemini-3.6-flash** (Zero OpenAI dependencies)")
+st.title("🏦 Smart Financial Assistant")
+st.caption(
+    "Loan credit, payment fraud and investment research workflows · "
+    "LangGraph + CrewAI + LangChain powered by **Gemini** (no OpenAI dependencies)"
+)
 
 with st.sidebar:
     st.header("🔑 Gemini API Setup")
