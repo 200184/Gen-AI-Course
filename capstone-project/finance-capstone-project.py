@@ -1,3 +1,5 @@
+import csv
+import io
 import os
 import time
 import operator
@@ -54,6 +56,19 @@ st.set_page_config(
     layout="wide",
 )
 
+st.markdown(
+    """
+    <style>
+    .fl-badge {display:inline-block; padding:4px 12px; border-radius:999px; color:#fff;
+               font-weight:600; font-size:0.85rem; white-space:nowrap; float:right;}
+    .fl-chip {display:inline-block; padding:3px 10px; margin:0 6px 6px 0; border-radius:999px;
+              background:#eef2f7; color:#1f2937; font-size:0.85rem; border:1px solid #d5dde6;}
+    div[data-testid="stMetricValue"] {font-size:1.35rem;}
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
 st.title("🏦 Finance Multi-Workflow Lab — Scenarios F1, F2 & F3")
 st.caption("LangGraph + CrewAI + LangChain powered by **gemini-3.6-flash** (Zero OpenAI dependencies)")
 
@@ -75,6 +90,8 @@ with st.sidebar:
         "- **F2:** Digital Payment Fraud Detection\n"
         "- **F3:** Investment Research Request Router"
     )
+    st.divider()
+    show_raw_json = st.checkbox("🛠️ Developer mode (show raw JSON)", value=False)
 
 if not api_key.strip():
     st.warning("Enter your **Gemini API Key** in the left sidebar to run any workflow.")
@@ -947,146 +964,493 @@ def build_research_graph():
 
 
 # ==========================================
-# 5. STREAMLIT TABS (F1, F2, F3)
+# 5. UI HELPERS (cards, badges, metrics)
 # ==========================================
+TIER_STYLE = {
+    "LOW_RISK": ("#15803d", "Low risk"),
+    "MEDIUM_RISK": ("#b45309", "Medium risk"),
+    "HIGH_RISK": ("#b91c1c", "High risk"),
+    "ADDITIONAL_INFO_REQUIRED": ("#1d4ed8", "Info required"),
+}
+DECISION_LABEL = {
+    "CONDITIONAL_APPROVAL": "Conditional approval",
+    "REFER_TO_UNDERWRITER": "Refer to underwriter",
+    "HOLD_PENDING_DOCUMENTS": "Hold for documents",
+}
+ACTION_STYLE = {
+    "ALLOW": ("#15803d", "✅ Allow"),
+    "CHALLENGE": ("#b45309", "🔐 Challenge"),
+    "HOLD_FOR_REVIEW": ("#c2410c", "⏸️ Hold for review"),
+    "DECLINE": ("#7f1d1d", "⛔ Decline"),
+}
+ROUTE_STYLE = {
+    "COMPANY_ANALYSIS": ("#0f766e", "🏢 Company analysis"),
+    "MACRO_RESEARCH": ("#1d4ed8", "🌍 Macro research"),
+    "PORTFOLIO_ANALYSIS": ("#6d28d9", "📊 Portfolio analysis"),
+    "AMBIGUOUS_FALLBACK": ("#c2410c", "❓ Needs clarification"),
+}
+SIGNALS = [
+    ("Velocity", "velocity_signal", "velocity_risk", "20%"),
+    ("Device", "device_signal", "device_risk", "25%"),
+    ("Location", "location_signal", "location_risk", "20%"),
+    ("Merchant", "merchant_signal", "merchant_risk", "15%"),
+    ("Behaviour", "behavior_signal", "behavior_risk", "20%"),
+]
+
+
+def badge(text: str, color: str) -> str:
+    return f'<span class="fl-badge" style="background:{color}">{text}</span>'
+
+
+def chips(items: List[str]) -> str:
+    return "".join(f'<span class="fl-chip">{i}</span>' for i in items)
+
+
+def _st_version() -> tuple:
+    try:
+        return tuple(int(x) for x in st.__version__.split(".")[:2])
+    except ValueError:
+        return (0, 0)
+
+
+# Streamlit 1.46+ replaced use_container_width with width="stretch".
+STRETCH = {"width": "stretch"} if _st_version() >= (1, 46) else {"use_container_width": True}
+
+
+def card():
+    """Bordered container when the Streamlit version supports it."""
+    try:
+        return st.container(border=True)
+    except TypeError:
+        return st.container()
+
+
+def fmt_num(val: Any, decimals: int = 0) -> str:
+    try:
+        return f"{float(val):,.{decimals}f}"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def render_audit(trail: List[str]):
+    with st.expander("🧾 Audit trail: every step the workflow took"):
+        for i, step in enumerate(trail, 1):
+            if step.startswith("[") and "]" in step:
+                node, msg = step[1:].split("]", 1)
+                st.markdown(f"**{i}.** `{node}` {msg.strip()}")
+            else:
+                st.markdown(f"**{i}.** {step}")
+
+
+def render_raw(obj: Dict[str, Any]):
+    if show_raw_json:
+        with st.expander("🛠️ Raw output (developer view)"):
+            st.json(obj)
+
+
+def pick_rows(df: pd.DataFrame, id_cols: List[str], key: str):
+    """Row picker + Run / Clear buttons. Returns (rows_to_run or None, clear_clicked)."""
+    id_col = next((c for c in id_cols if c in df.columns), None)
+    ids = df[id_col].astype(str).tolist() if id_col else [str(i) for i in df.index]
+    c1, c2, c3 = st.columns([3, 1, 1])
+    choice = c1.selectbox(
+        "Rows to process",
+        ["All rows"] + ids,
+        key=f"{key}_choice",
+        help="Run the whole file or pick a single record.",
+    )
+    run = c2.button("▶ Run workflow", type="primary", key=f"{key}_run", **STRETCH)
+    clear = c3.button("🗑️ Clear results", key=f"{key}_clear", **STRETCH)
+    if not run:
+        return None, clear
+    if choice == "All rows":
+        return df, clear
+    return df[[x == choice for x in ids]], clear
+
+
+def run_rows(rows: pd.DataFrame, label: str, invoke_fn) -> List[Dict[str, Any]]:
+    results = []
+    total = len(rows)
+    bar = st.progress(0.0, text=f"Starting {label}…")
+    for n, (_, row) in enumerate(rows.iterrows(), 1):
+        row_dict = row.to_dict()
+        bar.progress((n - 1) / total, text=f"Processing record {n} of {total}…")
+        t0 = time.perf_counter()
+        try:
+            out = invoke_fn(row_dict)
+        except Exception as exc:  # keep going if one row fails
+            out = {"_error": str(exc), "_row": row_dict}
+        out["_latency_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+        results.append(out)
+    bar.progress(1.0, text=f"Done: {total} record(s) processed.")
+    return results
+
+
+def download(df: pd.DataFrame, name: str, key: str):
+    st.download_button(
+        "⬇️ Download results (CSV)",
+        df.to_csv(index=False).encode("utf-8"),
+        file_name=name,
+        mime="text/csv",
+        key=key,
+    )
+
+
+def read_csv_tolerant(source, text_col: Optional[str] = None) -> pd.DataFrame:
+    """Read a CSV whose free-text column may contain unquoted commas.
+
+    Rows with more fields than the header get the overflow joined back into text_col.
+    """
+    raw = source.getvalue().decode("utf-8-sig") if hasattr(source, "getvalue") else \
+        open(source, encoding="utf-8-sig").read()
+    rows = list(csv.reader(io.StringIO(raw)))
+    if not rows:
+        return pd.DataFrame()
+    header = rows[0]
+    if text_col in header:
+        i = header.index(text_col)
+        fixed = [header]
+        for row in rows[1:]:
+            extra = len(row) - len(header)
+            if extra > 0:
+                row = row[:i] + [",".join(row[i:i + extra + 1])] + row[i + extra + 1:]
+            fixed.append(row)
+        buf = io.StringIO()
+        csv.writer(buf).writerows(fixed)
+        raw = buf.getvalue()
+    return pd.read_csv(io.StringIO(raw))
+
+
+def load_csv(uploaded, scenario_tag: str, default_path: str,
+             text_col: Optional[str] = None) -> Optional[pd.DataFrame]:
+    if uploaded is not None:
+        df = read_csv_tolerant(uploaded, text_col)
+        if "scenario" in df.columns:
+            df = df[df["scenario"] == scenario_tag].reset_index(drop=True)
+        return df
+    if os.path.exists(default_path):
+        return read_csv_tolerant(default_path, text_col)
+    return None
+
+
+# ---------- F1 ----------
+def invoke_f1(row_dict: Dict[str, Any]) -> Dict[str, Any]:
+    app_id = str(row_dict.get("application_id") or row_dict.get("record_id") or "APP-F1")
+    return build_f1_graph().invoke({
+        "application_id": app_id,
+        "raw_application": row_dict,
+        "normalized_data": {},
+        "extraction_status": {},
+        "affordability_metrics": {},
+        "credit_metrics": {},
+        "merged_profile": {},
+        "risk_tier": "MEDIUM_RISK",
+        "secondary_check_notes": None,
+        "final_recommendation": {},
+        "errors": [],
+        "audit_trail": [],
+    })
+
+
+def render_f1(results: List[Dict[str, Any]]):
+    ok = [r for r in results if "_error" not in r]
+    counts = {t: sum(1 for r in ok if r["risk_tier"] == t) for t in TIER_STYLE}
+    cols = st.columns(5)
+    cols[0].metric("Applications", len(results))
+    for col, (tier, (_, label)) in zip(cols[1:], TIER_STYLE.items()):
+        col.metric(label, counts[tier])
+
+    summary = pd.DataFrame([{
+        "Application": r["application_id"],
+        "Applicant": r["normalized_data"].get("applicant_name", ""),
+        "Risk tier": TIER_STYLE[r["risk_tier"]][1],
+        "Decision": DECISION_LABEL.get(r["final_recommendation"].get("decision_status"), "—"),
+        "Recommended amount": r["final_recommendation"].get("recommended_amount"),
+        "Tenure (months)": r["final_recommendation"].get("recommended_tenure_months"),
+        "DTI %": r["merged_profile"].get("dti_pct"),
+    } for r in ok])
+    if not summary.empty:
+        st.dataframe(summary, **STRETCH, hide_index=True)
+        download(summary, "f1_loan_results.csv", "f1_dl")
+
+    for r in results:
+        if "_error" in r:
+            st.error(f"A record failed: {r['_error']}")
+            continue
+        rec = r["final_recommendation"]
+        prof = r["merged_profile"]
+        norm = r["normalized_data"]
+        color, label = TIER_STYLE[r["risk_tier"]]
+        with card():
+            h1, h2 = st.columns([4, 1])
+            h1.markdown(f"#### {r['application_id']} · {norm.get('applicant_name', '')}")
+            h1.caption(
+                f"{norm.get('loan_purpose', '')} · {norm.get('employment_type', '')} · "
+                f"requested {fmt_num(norm.get('requested_loan_amount'))} over {norm.get('loan_tenure_months')} months"
+            )
+            h2.markdown(badge(label, color), unsafe_allow_html=True)
+
+            m = st.columns(4)
+            m[0].metric("Decision", DECISION_LABEL.get(rec.get("decision_status"), "—"))
+            m[1].metric("Recommended amount", fmt_num(rec.get("recommended_amount")))
+            m[2].metric("Tenure", f"{rec.get('recommended_tenure_months', '—')} months")
+            m[3].metric("Rate tier", rec.get("interest_rate_tier", "—"))
+
+            k = st.columns(4)
+            k[0].metric("Debt-to-income", f"{fmt_num(prof.get('dti_pct'), 1)}%")
+            k[1].metric("Proposed EMI", fmt_num(prof.get("proposed_monthly_emi")))
+            k[2].metric("Bureau band", str(prof.get("bureau_band", "—")).replace("_", " ").title())
+            k[3].metric("Credit score", prof.get("credit_score", "—"))
+
+            left, right = st.columns(2)
+            with left:
+                st.markdown("**Conditions before disbursement**")
+                for i, cond in enumerate(rec.get("conditions_precedent", [])):
+                    st.checkbox(cond, key=f"f1_{r['application_id']}_cond_{i}")
+            with right:
+                st.markdown("**Key risk drivers**")
+                st.markdown(chips(rec.get("key_risk_drivers", [])) or "None flagged", unsafe_allow_html=True)
+                if r.get("errors"):
+                    st.warning("Document issues: " + "; ".join(r["errors"]))
+
+            st.info(f"**Why:** {rec.get('explainable_rationale', '')}")
+            if r.get("secondary_check_notes") and r["risk_tier"] == "MEDIUM_RISK":
+                with st.expander("🧑‍💼 Credit analyst notes (CrewAI)"):
+                    st.markdown(r["secondary_check_notes"])
+            render_audit(r["audit_trail"])
+            render_raw(rec)
+
+
+# ---------- F2 ----------
+def invoke_f2(row_dict: Dict[str, Any]) -> Dict[str, Any]:
+    txn_id = str(row_dict.get("transaction_id") or row_dict.get("record_id") or "TXN-F2")
+    out = build_fraud_graph().invoke({
+        "transaction_id": txn_id,
+        "raw_transaction": row_dict,
+        "velocity_signal": {},
+        "device_signal": {},
+        "location_signal": {},
+        "merchant_signal": {},
+        "behavior_signal": {},
+        "fraud_risk_score": 0.0,
+        "risk_band": "LOW",
+        "action_taken": "ALLOW",
+        "review_notes": "",
+        "branch_timeouts": [],
+        "audit_trail": [],
+    })
+    out["_customer"] = row_dict.get("customer_id") or row_dict.get("subject_name") or ""
+    return out
+
+
+def render_f2(results: List[Dict[str, Any]]):
+    ok = [r for r in results if "_error" not in r]
+    cols = st.columns(5)
+    cols[0].metric("Transactions", len(results))
+    for col, (action, (_, label)) in zip(cols[1:], ACTION_STYLE.items()):
+        col.metric(label, sum(1 for r in ok if r["action_taken"] == action))
+
+    summary = pd.DataFrame([{
+        "Transaction": r["transaction_id"],
+        "Customer": r.get("_customer", ""),
+        "Action": ACTION_STYLE[r["action_taken"]][1],
+        "Risk band": r["risk_band"],
+        "Score": r["fraud_risk_score"],
+        "Latency (ms)": r["_latency_ms"],
+    } for r in ok])
+    if not summary.empty:
+        st.dataframe(
+            summary,
+            **STRETCH,
+            hide_index=True,
+            column_config={"Score": st.column_config.ProgressColumn("Score", min_value=0, max_value=100, format="%.1f")},
+        )
+        download(summary, "f2_fraud_results.csv", "f2_dl")
+
+    for r in results:
+        if "_error" in r:
+            st.error(f"A transaction failed: {r['_error']}")
+            continue
+        color, label = ACTION_STYLE[r["action_taken"]]
+        with card():
+            h1, h2 = st.columns([4, 1])
+            h1.markdown(f"#### {r['transaction_id']} · {r.get('_customer', '')}")
+            beh = r["behavior_signal"]
+            loc = r["location_signal"]
+            h1.caption(
+                f"Amount {fmt_num(beh.get('amount'))} (usual {fmt_num(beh.get('historical_avg_amount'))}) · "
+                f"{loc.get('last_location', '')} → {loc.get('location', '')}"
+            )
+            h2.markdown(badge(label, color), unsafe_allow_html=True)
+
+            m = st.columns(4)
+            m[0].metric("Fraud score", f"{r['fraud_risk_score']:.1f} / 100")
+            m[1].metric("Risk band", r["risk_band"].title())
+            m[2].metric("Latency", f"{r['_latency_ms']} ms")
+            m[3].metric("Timeouts", len(r["branch_timeouts"]))
+            st.progress(min(r["fraud_risk_score"] / 100, 1.0), text="Overall fraud risk")
+
+            st.markdown("**Signal breakdown** (risk 0 = safe, 1 = risky; weight in brackets)")
+            left, right = st.columns(2)
+            for i, (name, sig_key, risk_key, weight) in enumerate(SIGNALS):
+                val = float(r[sig_key].get(risk_key, 0.0) or 0.0)
+                target = left if i % 2 == 0 else right
+                target.progress(min(val, 1.0), text=f"{name} ({weight}): {val:.2f}")
+
+            if loc.get("impossible_travel"):
+                st.warning("📍 Impossible travel: location changed within an hour of the last transaction.")
+            if r["branch_timeouts"]:
+                st.warning("⏱️ " + "; ".join(r["branch_timeouts"]))
+
+            note = r["review_notes"]
+            if r["action_taken"] == "HOLD_FOR_REVIEW":
+                with st.expander("🕵️ Fraud investigator summary (CrewAI)", expanded=True):
+                    st.markdown(note)
+            elif r["action_taken"] == "ALLOW":
+                st.success(note)
+            elif r["action_taken"] == "CHALLENGE":
+                st.warning(note)
+            else:
+                st.error(note)
+            render_audit(r["audit_trail"])
+            render_raw({k: v for k, v in r.items() if not k.startswith("_") and k != "raw_transaction"})
+
+
+# ---------- F3 ----------
+def invoke_f3(row_dict: Dict[str, Any]) -> Dict[str, Any]:
+    req_id = str(row_dict.get("request_id") or row_dict.get("record_id") or "REQ-F3")
+    raw_q = str(row_dict.get("raw_query") or row_dict.get("status_or_hint") or "")
+    hint = str(row_dict.get("ticker_or_topic") or row_dict.get("subject_name") or "")
+    return build_research_graph().invoke({
+        "request_id": req_id,
+        "raw_query": raw_q,
+        "ticker_or_topic": hint,
+        "route_type": "AMBIGUOUS_FALLBACK",
+        "classification_confidence": 0.0,
+        "branch_findings": {},
+        "standardized_response": {},
+        "audit_trail": [],
+    })
+
+
+def render_list(items: List[str], empty: str = "Nothing listed."):
+    if not items:
+        st.caption(empty)
+    for item in items:
+        st.markdown(f"- {item}")
+
+
+def render_f3(results: List[Dict[str, Any]]):
+    ok = [r for r in results if "_error" not in r]
+    cols = st.columns(5)
+    cols[0].metric("Requests", len(results))
+    for col, (route, (_, label)) in zip(cols[1:], ROUTE_STYLE.items()):
+        col.metric(label, sum(1 for r in ok if r["route_type"] == route))
+
+    summary = pd.DataFrame([{
+        "Request": r["request_id"],
+        "Subject": r["ticker_or_topic"],
+        "Route": ROUTE_STYLE[r["route_type"]][1],
+        "Confidence": round(r["classification_confidence"], 2),
+        "Findings": len(r["standardized_response"].get("key_findings", [])),
+        "Open questions": len(r["standardized_response"].get("unanswered_questions", [])),
+    } for r in ok])
+    if not summary.empty:
+        st.dataframe(
+            summary,
+            **STRETCH,
+            hide_index=True,
+            column_config={"Confidence": st.column_config.ProgressColumn("Confidence", min_value=0, max_value=1, format="%.2f")},
+        )
+        download(summary, "f3_research_results.csv", "f3_dl")
+
+    for r in results:
+        if "_error" in r:
+            st.error(f"A request failed: {r['_error']}")
+            continue
+        resp = r["standardized_response"]
+        color, label = ROUTE_STYLE[r["route_type"]]
+        with card():
+            h1, h2 = st.columns([4, 1])
+            h1.markdown(f"#### {r['request_id']} · {r['ticker_or_topic']}")
+            h1.markdown(f"> {r['raw_query']}")
+            h2.markdown(badge(label, color), unsafe_allow_html=True)
+            st.progress(min(r["classification_confidence"], 1.0),
+                        text=f"Classifier confidence: {r['classification_confidence']:.2f} (fallback below 0.65)")
+
+            if r["route_type"] == "AMBIGUOUS_FALLBACK":
+                need = r["branch_findings"].get("ambiguous_fallback", {}).get("needed_clarification")
+                st.warning(f"🤔 The request is too vague to route. {need or ''}")
+
+            t1, t2, t3, t4, t5 = st.tabs([
+                f"💡 Key findings ({len(resp.get('key_findings', []))})",
+                f"⚠️ Risks ({len(resp.get('risks', []))})",
+                f"📌 Assumptions ({len(resp.get('assumptions', []))})",
+                f"📚 Sources ({len(resp.get('sources', []))})",
+                f"❔ Open questions ({len(resp.get('unanswered_questions', []))})",
+            ])
+            with t1:
+                render_list(resp.get("key_findings", []))
+            with t2:
+                render_list(resp.get("risks", []))
+            with t3:
+                render_list(resp.get("assumptions", []))
+            with t4:
+                render_list(resp.get("sources", []))
+            with t5:
+                render_list(resp.get("unanswered_questions", []))
+            render_audit(r["audit_trail"])
+            render_raw(resp)
+
+
+# ==========================================
+# 6. STREAMLIT TABS (F1, F2, F3)
+# ==========================================
+for key in ("f1_results", "f2_results", "f3_results"):
+    st.session_state.setdefault(key, [])
+
 tab_f1, tab_f2, tab_f3 = st.tabs([
     "💳 F1: Loan Credit Assessment",
     "🛡️ F2: Payment Fraud Detection",
     "📈 F3: Investment Research Router",
 ])
 
-with tab_f1:
-    st.subheader("Scenario F1 — Loan Application Credit Assessment")
-    f1_file = st.file_uploader(
-        "Upload loan_applications_test_data.csv (or finance_capstone_sample_data.csv)",
-        type=["csv"],
-        key="f1_uploader",
-    )
-    f1_df = None
-    if f1_file is not None:
-        f1_df = pd.read_csv(f1_file)
-        if "scenario" in f1_df.columns:
-            f1_df = f1_df[f1_df["scenario"] == "F1_LOAN"].reset_index(drop=True)
-    elif os.path.exists("loan_applications_test_data.csv"):
-        f1_df = pd.read_csv("loan_applications_test_data.csv")
+TABS = [
+    (tab_f1, "f1", "Scenario F1 — Loan Application Credit Assessment",
+     "Checks documents, affordability and credit history, then recommends a decision with conditions.",
+     "loan_applications_test_data.csv", "F1_LOAN", ["application_id", "record_id"], None, invoke_f1, render_f1),
+    (tab_f2, "f2", "Scenario F2 — Parallel Fraud Signals & Policy Router",
+     "Scores each transaction from five parallel signals and decides to allow, challenge, hold or decline.",
+     "fraud_transactions_test_data.csv", "F2_FRAUD", ["transaction_id", "record_id"], None, invoke_f2, render_f2),
+    (tab_f3, "f3", "Scenario F3 — Investment Research Request Router",
+     "Classifies each research request, routes it to the right analysis and returns a standard response.",
+     "research_requests_test_data.csv", "F3_RESEARCH", ["request_id", "record_id"], "raw_query",
+     invoke_f3, render_f3),
+]
 
-    if f1_df is not None and not f1_df.empty:
-        st.dataframe(f1_df, use_container_width=True)
-        if st.button("Run F1 Loan Assessment", type="primary", key="run_f1"):
-            f1_graph = build_f1_graph()
-            for _, row in f1_df.iterrows():
-                row_dict = row.to_dict()
-                app_id = str(row_dict.get("application_id") or row_dict.get("record_id") or "APP-F1")
-                out = f1_graph.invoke({
-                    "application_id": app_id,
-                    "raw_application": row_dict,
-                    "normalized_data": {},
-                    "extraction_status": {},
-                    "affordability_metrics": {},
-                    "credit_metrics": {},
-                    "merged_profile": {},
-                    "risk_tier": "MEDIUM_RISK",
-                    "secondary_check_notes": None,
-                    "final_recommendation": {},
-                    "errors": [],
-                    "audit_trail": [],
-                })
-                with st.expander(f"{out['application_id']} → {out['risk_tier']}"):
-                    st.json(out["final_recommendation"])
-                    st.code("\n".join(out["audit_trail"]), language="text")
-    else:
-        st.info("Upload a CSV file above to test Scenario F1.")
+for tab, key, heading, blurb, default_csv, tag, id_cols, text_col, invoke_fn, render_fn in TABS:
+    with tab:
+        st.subheader(heading)
+        st.caption(blurb)
+        uploaded = st.file_uploader(
+            f"Upload {default_csv} (or finance_capstone_sample_data.csv)",
+            type=["csv"],
+            key=f"{key}_uploader",
+        )
+        df = load_csv(uploaded, tag, default_csv, text_col)
+        if df is None or df.empty:
+            st.info("⬆️ Upload a CSV file above to get started.")
+            continue
 
-with tab_f2:
-    st.subheader("Scenario F2 — Parallel Fraud Signals & Policy Router")
-    f2_file = st.file_uploader(
-        "Upload fraud_transactions_test_data.csv (or finance_capstone_sample_data.csv)",
-        type=["csv"],
-        key="f2_uploader",
-    )
-    f2_df = None
-    if f2_file is not None:
-        f2_df = pd.read_csv(f2_file)
-        if "scenario" in f2_df.columns:
-            f2_df = f2_df[f2_df["scenario"] == "F2_FRAUD"].reset_index(drop=True)
-    elif os.path.exists("fraud_transactions_test_data.csv"):
-        f2_df = pd.read_csv("fraud_transactions_test_data.csv")
+        with st.expander(f"📄 Preview input data ({len(df)} rows)"):
+            st.dataframe(df, **STRETCH, hide_index=True)
 
-    if f2_df is not None and not f2_df.empty:
-        st.dataframe(f2_df, use_container_width=True)
-        if st.button("Run F2 Fraud Graph", type="primary", key="run_f2"):
-            f2_graph = build_fraud_graph()
-            summary = []
-            for _, r in f2_df.iterrows():
-                r_dict = r.to_dict()
-                txn_id = str(r_dict.get("transaction_id") or r_dict.get("record_id") or "TXN-F2")
-                t0 = time.perf_counter()
-                out = f2_graph.invoke({
-                    "transaction_id": txn_id,
-                    "raw_transaction": r_dict,
-                    "velocity_signal": {},
-                    "device_signal": {},
-                    "location_signal": {},
-                    "merchant_signal": {},
-                    "behavior_signal": {},
-                    "fraud_risk_score": 0.0,
-                    "risk_band": "LOW",
-                    "action_taken": "ALLOW",
-                    "review_notes": "",
-                    "branch_timeouts": [],
-                    "audit_trail": [],
-                })
-                ms = round((time.perf_counter() - t0) * 1000, 1)
-                summary.append({
-                    "Transaction ID": out["transaction_id"],
-                    "Action": out["action_taken"],
-                    "Risk Band": out["risk_band"],
-                    "Score": out["fraud_risk_score"],
-                    "Latency (ms)": ms,
-                })
-                with st.expander(f"{out['transaction_id']} → {out['action_taken']} (Score: {out['fraud_risk_score']})"):
-                    st.write(out["review_notes"])
-                    st.code("\n".join(out["audit_trail"]), language="text")
-            st.dataframe(pd.DataFrame(summary), use_container_width=True)
-    else:
-        st.info("Upload a CSV file above to test Scenario F2.")
+        rows, clear = pick_rows(df, id_cols, key)
+        if clear:
+            st.session_state[f"{key}_results"] = []
+        if rows is not None:
+            st.session_state[f"{key}_results"] = run_rows(rows, heading.split(" — ")[0], invoke_fn)
 
-with tab_f3:
-    st.subheader("Scenario F3 — Investment Research Request Router")
-    f3_file = st.file_uploader(
-        "Upload research_requests_test_data.csv (or finance_capstone_sample_data.csv)",
-        type=["csv"],
-        key="f3_uploader",
-    )
-    f3_df = None
-    if f3_file is not None:
-        f3_df = pd.read_csv(f3_file)
-        if "scenario" in f3_df.columns:
-            f3_df = f3_df[f3_df["scenario"] == "F3_RESEARCH"].reset_index(drop=True)
-    elif os.path.exists("research_requests_test_data.csv"):
-        f3_df = pd.read_csv("research_requests_test_data.csv")
-
-    if f3_df is not None and not f3_df.empty:
-        st.dataframe(f3_df, use_container_width=True)
-        if st.button("Run F3 Research Router", type="primary", key="run_f3"):
-            f3_graph = build_research_graph()
-            for _, r in f3_df.iterrows():
-                r_dict = r.to_dict()
-                req_id = str(r_dict.get("request_id") or r_dict.get("record_id") or "REQ-F3")
-                raw_q = str(r_dict.get("raw_query") or r_dict.get("status_or_hint") or "")
-                hint = str(r_dict.get("ticker_or_topic") or r_dict.get("subject_name") or "")
-                out = f3_graph.invoke({
-                    "request_id": req_id,
-                    "raw_query": raw_q,
-                    "ticker_or_topic": hint,
-                    "route_type": "AMBIGUOUS_FALLBACK",
-                    "classification_confidence": 0.0,
-                    "branch_findings": {},
-                    "standardized_response": {},
-                    "audit_trail": [],
-                })
-                with st.expander(f"{out['request_id']} → {out['route_type']}"):
-                    st.json(out["standardized_response"])
-                    st.code("\n".join(out["audit_trail"]), language="text")
-    else:
-        st.info("Upload a CSV file above to test Scenario F3.")
+        if st.session_state[f"{key}_results"]:
+            st.divider()
+            render_fn(st.session_state[f"{key}_results"])
