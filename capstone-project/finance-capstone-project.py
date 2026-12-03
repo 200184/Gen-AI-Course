@@ -64,6 +64,8 @@ st.markdown(
     .fl-chip {display:inline-block; padding:3px 10px; margin:0 6px 6px 0; border-radius:999px;
               background:#eef2f7; color:#1f2937; font-size:0.85rem; border:1px solid #d5dde6;}
     div[data-testid="stMetricValue"] {font-size:1.35rem;}
+    div[data-testid="stMetricValue"] * {white-space:normal !important; overflow:visible !important;
+                                        text-overflow:clip !important;}
     </style>
     """,
     unsafe_allow_html=True,

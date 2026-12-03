@@ -7,6 +7,7 @@ base_clean.pptx is the UST template with its sample slides removed (see strip_te
 Slide content and speaker notes are based on ../finance-capstone-project.py and the Scenario CSVs.
 Requires python-pptx.
 """
+import os
 import sys
 from pptx import Presentation
 from pptx.util import Inches, Pt
@@ -403,6 +404,92 @@ NOTES.append(
     "request, 'can we look into that thing we discussed'. The vague one should land in the fallback, which asks "
     "for a ticker, theme or portfolio ID. Because no live filings or holdings are attached yet, the response is "
     "told to state its assumptions openly.")
+
+# 11b -------------------------------------------------------------- App screenshots
+SHOTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "screenshots")
+SHOT_NOTE = "Screens from a test run of the app with simulated Gemini responses and anonymised names."
+
+
+def shot_slide(title, image, points, note):
+    from PIL import Image as _Img
+    s = add("Title Only")
+    s.placeholders[0].text = title
+    path = os.path.join(SHOTS, image)
+    w_px, h_px = _Img.open(path).size
+    max_w, max_h = 8.3, 4.95
+    scale = min(max_w / w_px, max_h / h_px)
+    w, h = w_px * scale, h_px * scale
+    pic = s.shapes.add_picture(path, Inches(0.4), Inches(1.6), Inches(w), Inches(h))
+    pic.line.color.rgb = rgb(GREY)
+    pic.line.width = Pt(0.75)
+    x = 0.4 + w + 0.45
+    tf = s.shapes.add_textbox(Inches(x), Inches(1.6), Inches(12.93 - x), Inches(4.3)).text_frame
+    tf.word_wrap = True
+    for i, (lead, rest) in enumerate(points):
+        p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+        _run(p, lead, 15, True)
+        _run(p, rest, 15)
+        p.space_after = Pt(12)
+    tb(s, x, 6.05, 12.93 - x, 0.5, SHOT_NOTE, size=11, color=GREY)
+    NOTES.append(note)
+
+
+def pair_slide(title, images, caption, note):
+    from PIL import Image as _Img
+    s = add("Title Only")
+    s.placeholders[0].text = title
+    col_w, max_h, gap = 6.1, 4.1, 0.33
+    for i, image in enumerate(images):
+        path = os.path.join(SHOTS, image)
+        w_px, h_px = _Img.open(path).size
+        scale = min(col_w / w_px, max_h / h_px)
+        pic = s.shapes.add_picture(path, Inches(0.4 + i * (col_w + gap)), Inches(1.6),
+                                   Inches(w_px * scale), Inches(h_px * scale))
+        pic.line.color.rgb = rgb(GREY)
+        pic.line.width = Pt(0.75)
+    bar(s, caption, y=5.85, h=0.6, size=14)
+    tb(s, 0.4, 6.45, 12.53, 0.3, SHOT_NOTE, size=10, color=GREY)
+    NOTES.append(note)
+
+
+pair_slide(
+    "The app in action: run controls and summary", ["controls.png", "summary.png"],
+    "Pick all rows or one record, press Run workflow and follow the progress bar. Results open with outcome "
+    "counts, a results table and a CSV download.",
+    "This is the new interface. Every tab has the same controls: choose all rows or one record, press Run "
+    "workflow, and watch the progress bar. Results start with a summary, the count per outcome and a table, and "
+    "you can download them as CSV. Raw JSON is hidden unless you switch on developer mode in the sidebar.")
+
+shot_slide(
+    "F1 result card: a loan decision at a glance", "f1_card.png",
+    [("Risk badge: ", "the tier is visible straight away"),
+     ("Key numbers: ", "decision, amount, tenure, DTI, EMI and bureau band"),
+     ("Checklist: ", "conditions before disbursement can be ticked off"),
+     ("Explained: ", "a plain-language reason, analyst notes and the audit trail")],
+    "Each loan gets a card. The badge shows the risk tier, and the metrics show the decision next to the numbers "
+    "behind it: debt-to-income, the proposed EMI and the bureau band. The conditions before disbursement are "
+    "checkboxes an analyst can tick. Below that are the reason for the decision, the CrewAI analyst notes for "
+    "medium-risk cases, and the full audit trail.")
+
+shot_slide(
+    "F2 result card: why a payment was challenged", "f2_card.png",
+    [("Score bar: ", "overall fraud risk out of 100"),
+     ("Five signals: ", "one bar each, with its weight"),
+     ("Red flags: ", "warnings such as impossible travel or timeouts"),
+     ("Action: ", "colour-coded allow, challenge, hold or decline")],
+    "For fraud, the card shows the score and a bar for each of the five signals, so you can see what drove it. "
+    "In this example the location signal is high because the city changed within 25 minutes, which triggers the "
+    "impossible-travel warning. The result is a challenge, meaning the customer is asked for step-up verification.")
+
+shot_slide(
+    "F3 result card: a routed research answer", "f3_card.png",
+    [("Route badge: ", "where the request was sent"),
+     ("Confidence: ", "classifier score against the 0.65 fallback line"),
+     ("Tabs: ", "key findings, risks, assumptions, sources and open questions"),
+     ("Traceable: ", "the audit trail shows each step")],
+    "For research requests, the card shows the route and the classifier's confidence against the 0.65 threshold. "
+    "The standard response is split into tabs, so findings, risks, assumptions, sources and open questions are each "
+    "one click away. Vague requests show a warning asking for a ticker, theme or portfolio.")
 
 # 12 --------------------------------------------------------------- Safeguards
 s = add("Sidebar Right")
