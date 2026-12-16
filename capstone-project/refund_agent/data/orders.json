@@ -1,0 +1,7 @@
+{
+  "ORD-1001": {"order_id": "ORD-1001", "customer_id": "CUST-1", "item": "Wireless Headphones", "category": "electronics", "amount": 10999, "currency": "INR", "status": "delivered", "order_date": "2026-12-01", "delivered_date": "2026-12-05", "condition": "unopened", "final_sale": false, "refund_status": "none"},
+  "ORD-1002": {"order_id": "ORD-1002", "customer_id": "CUST-1", "item": "Running Shoes", "category": "apparel", "amount": 7499, "currency": "INR", "status": "delivered", "order_date": "2026-10-01", "delivered_date": "2026-10-04", "condition": "used", "final_sale": false, "refund_status": "none"},
+  "ORD-1003": {"order_id": "ORD-1003", "customer_id": "CUST-2", "item": "Clearance Jacket", "category": "apparel", "amount": 3999, "currency": "INR", "status": "delivered", "order_date": "2026-12-08", "delivered_date": "2026-12-10", "condition": "unopened", "final_sale": true, "refund_status": "none"},
+  "ORD-1004": {"order_id": "ORD-1004", "customer_id": "CUST-2", "item": "Coffee Maker", "category": "home", "amount": 6499, "currency": "INR", "status": "delivered", "order_date": "2026-12-02", "delivered_date": "2026-12-06", "condition": "defective", "final_sale": false, "refund_status": "none"},
+  "ORD-1005": {"order_id": "ORD-1005", "customer_id": "CUST-1", "item": "Smart Watch", "category": "electronics", "amount": 24999, "currency": "INR", "status": "shipped", "order_date": "2026-12-12", "delivered_date": null, "condition": "unopened", "final_sale": false, "refund_status": "none"}
+}
